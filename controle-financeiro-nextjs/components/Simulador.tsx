@@ -12,23 +12,23 @@ export default function Simulador() {
         <div className="row2" style={{gridTemplateColumns: "repeat(auto-fit,minmax(150px,1fr))"}}>
           <div className="field">
             <label htmlFor="simInitial">Valor inicial (R$)</label>
-            <input id="simInitial" type="number" min="0" step="0.01" inputMode="decimal" defaultValue="100" />
+            <input id="simInitial" type="number" min="0" step="0.01" inputMode="decimal" value="100" />
           </div>
           <div className="field">
             <label htmlFor="simMonthly">Aporte por mês (R$)</label>
-            <input id="simMonthly" type="number" min="0" step="0.01" inputMode="decimal" defaultValue="100" />
+            <input id="simMonthly" type="number" min="0" step="0.01" inputMode="decimal" value="100" />
           </div>
           <div className="field">
             <label htmlFor="simMonths">Por quantos meses</label>
-            <input id="simMonths" type="number" min="1" max="600" step="1" defaultValue="12" />
+            <input id="simMonths" type="number" min="1" max="600" step="1" value="12" />
           </div>
           <div className="field">
             <label htmlFor="simCdi">CDI ao ano (%)</label>
-            <input id="simCdi" type="number" min="0" step="0.01" inputMode="decimal" defaultValue="13.65" />
+            <input id="simCdi" type="number" min="0" step="0.01" inputMode="decimal" value="13.65" />
           </div>
           <div className="field">
             <label htmlFor="simSelic">Selic ao ano (%)</label>
-            <input id="simSelic" type="number" min="0" step="0.01" inputMode="decimal" defaultValue="13.75" />
+            <input id="simSelic" type="number" min="0" step="0.01" inputMode="decimal" value="13.75" />
           </div>
         </div>
         <div style={{overflowX: "auto", marginTop: "16px"}}>

@@ -2,7 +2,7 @@
 
 Versão em **Next.js (App Router + TypeScript)** da página pública do Controle Financeiro, convertida a partir do arquivo HTML estático original (`controle-financeiro-publico.html`), sem mudar o visual nem as funções.
 
-A página abre direto, sem login: informe a renda e quanto quer guardar no mês, lance gastos e receitas, cadastre boletos, contas e pessoas para quem está devendo (com confirmação de pagamento), defina limites por categoria, crie metas e simule quanto o dinheiro guardado rende em renda fixa. Tudo é calculado automaticamente. Os lançamentos ficam só na aba aberta e somem ao fechar — use o botão **“Baixar planilha do Excel (.xlsx)”** para guardar uma cópia com resumo, lançamentos, boletos, categorias, metas e simulador.
+A página abre direto, sem login: informe a renda e quanto quer guardar no mês, lance gastos e receitas, cadastre boletos, contas e pessoas para quem está devendo (com confirmação de pagamento), defina limites por categoria, crie metas e simule quanto o dinheiro guardado rende em renda fixa. Tudo é calculado automaticamente. Os lançamentos ficam salvos neste navegador e voltam quando você reabrir a página — use o botão **“Baixar planilha do Excel (.xlsx)”** para guardar uma cópia com resumo, lançamentos, boletos, categorias, metas e simulador.
 
 ## Como rodar
 

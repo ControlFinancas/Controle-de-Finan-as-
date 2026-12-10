@@ -5,7 +5,7 @@ export default function Exportar() {
       <div className="sec-head">
         <div>
           <h2>Baixar planilha do Excel</h2>
-          <p>Como esta versão pública não salva os lançamentos, baixe a planilha (.xlsx) para guardar uma cópia com resumo, lançamentos, boletos, contas, dívidas, categorias e metas — abre no Excel e no Google Planilhas, e os totais já vêm com fórmula. Se preferir, baixe o CSV ou copie um resumo para mandar para alguém.</p>
+          <p>Os lançamentos ficam salvos neste navegador e voltam quando você reabrir a página. Baixe a planilha (.xlsx) para guardar uma cópia de segurança com resumo, lançamentos, boletos, contas, dívidas, categorias e metas — abre no Excel e no Google Planilhas, e os totais já vêm com fórmula. Se preferir, baixe o CSV ou copie um resumo para mandar para alguém.</p>
         </div>
       </div>
       <div className="toolbar">

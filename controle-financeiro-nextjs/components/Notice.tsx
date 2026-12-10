@@ -4,7 +4,7 @@ export default function Notice() {
     <div className="note">
       <p>
         <strong>Versão pública:</strong>
-        {' '}cada pessoa que abrir este link usa a própria cópia, começando vazia. Os lançamentos ficam só nesta aba e somem ao fechar — baixe a planilha do Excel para guardar uma cópia com tudo.
+        {' '}cada pessoa que abrir este link usa a própria cópia, começando vazia. Os lançamentos ficam salvos neste navegador e voltam quando você reabrir a página — baixe a planilha do Excel para guardar uma cópia com tudo.
       </p>
       <button className="btn js-download-excel" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true">

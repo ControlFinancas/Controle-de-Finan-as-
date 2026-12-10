@@ -13,6 +13,38 @@ var state = {
   editingTx: null, editingBill: null, editingGoal: null, payingBill: null
 };
 var seq = 1;
+/* ---------- salvar no navegador (localStorage) ---------- */
+var STORAGE_KEY="controle-financeiro-v1";
+function saveState(){
+  try{
+    localStorage.setItem(STORAGE_KEY,JSON.stringify({
+      income:state.income,save:state.save,month:state.month,
+      txs:state.txs,bills:state.bills,goals:state.goals,limits:state.limits
+    }));
+  }catch(e){}
+}
+function loadSaved(){
+  try{
+    var raw=localStorage.getItem(STORAGE_KEY);
+    if(!raw) return;
+    var d=JSON.parse(raw);
+    if(!d||typeof d!=="object") return;
+    if(typeof d.income==="number") state.income=d.income;
+    if(typeof d.save==="number") state.save=d.save;
+    if(typeof d.month==="string"&&/^\d{4}-\d{2}$/.test(d.month)) state.month=d.month;
+    if(Array.isArray(d.txs)) state.txs=d.txs;
+    if(Array.isArray(d.bills)) state.bills=d.bills;
+    if(Array.isArray(d.goals)) state.goals=d.goals;
+    if(d.limits&&typeof d.limits==="object") state.limits=d.limits;
+    var max=0;
+    state.txs.concat(state.bills,state.goals).forEach(function(it){
+      var m=/^id(\d+)_/.exec(String(it&&it.id||""));
+      if(m&&+m[1]>max) max=+m[1];
+    });
+    seq=max+1;
+  }catch(e){}
+}
+loadSaved();
 function uid(){ return "id" + (seq++) + "_" + Date.now(); }
 function $(id){ return document.getElementById(id); }
 var fmt = new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
@@ -88,6 +120,7 @@ function calc(){
 
 /* ---------- render ---------- */
 function render(){
+  saveState();
   var c=calc();
   $("perDayLabel").textContent=c.perDayLabel;
   var big=$("perDay"); animateMoney(big,c.perDay);
@@ -287,6 +320,8 @@ function fillCategories(sel){
 }
 fillCategories($("txCat")); fillCategories($("billCat"));
 $("monthInput").value=state.month;
+if(state.income>0) $("incomeInput").value=state.income;
+if(state.save>0) $("saveInput").value=state.save;
 var todayKey=dateKey(new Date());
 $("txDate").value=todayKey; $("billDue").value=todayKey; $("payDate").value=todayKey;
 
