@@ -1,3 +1,5 @@
+import InstallButton from "./InstallButton";
+
 export default function Header() {
   return (
     <>
@@ -9,7 +11,10 @@ export default function Header() {
           <span>Público</span>
         </span>
       </div>
-      <button className="btn secondary small" type="button" id="quickToggle" aria-expanded="false">Entrada rápida</button>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+        <InstallButton />
+        <button className="btn secondary small" type="button" id="quickToggle" aria-expanded="false">Entrada rápida</button>
+      </div>
     </div>
     </>
   );

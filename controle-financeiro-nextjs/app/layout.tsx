@@ -1,13 +1,20 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import RegisterSW from "../components/RegisterSW";
 
 export const metadata: Metadata = {
   title: "Controle Financeiro Público",
   description:
     "Controle seu mês sem complicação: renda, gastos, boletos, contas, dívidas, metas e simulador de investimentos, tudo calculado automaticamente.",
+  manifest: "/manifest.json",
   icons: {
     icon: "/logo-moeda-ouro.png",
-    apple: "/logo-moeda-ouro.png",
+    apple: "/apple-touch-icon.png",
+  },
+  appleWebApp: {
+    capable: true,
+    title: "Controle Financeiro",
+    statusBarStyle: "default",
   },
 };
 
@@ -16,6 +23,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   colorScheme: "light dark",
+  themeColor: "#0e5c40",
 };
 
 export default function RootLayout({
@@ -37,7 +45,10 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <RegisterSW />
+        {children}
+      </body>
     </html>
   );
 }

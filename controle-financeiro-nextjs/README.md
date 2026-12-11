@@ -70,3 +70,61 @@ public/
 - **Os dados não são salvos**: como na versão pública original, cada pessoa que abre a página começa com uma cópia vazia e os lançamentos existem só naquela aba. Não há banco de dados nem login nesta versão.
 - **Sem Tailwind**: o HTML original não usava Tailwind; os estilos foram preservados como CSS puro em `app/globals.css`.
 - A lógica em `lib/` é a original da página estática, executada no navegador via `useEffect` em `app/page.tsx`. O `reactStrictMode` está desligado em `next.config.js` de propósito: a lógica registra listeners no DOM uma única vez, e o modo estrito os executaria duas vezes em desenvolvimento.
+
+## Virar aplicativo (Android e iOS) com Capacitor
+
+O projeto já vem pronto para virar aplicativo nativo com o Capacitor:
+o site (pasta `out/`) é empacotado dentro do app. Os dados continuam
+salvos no navegador do celular (localStorage), como na versão web.
+
+### 1. Depois de mudar o site
+
+```bash
+npm install
+npm run build
+npx cap sync
+```
+
+### 2. Gerar o aplicativo Android (.aab para a Play Store)
+
+No Windows, instale o Android Studio, abra a pasta `android/` nele e
+use Build > Generate Signed App Bundle. Depois suba o `.aab` no
+Google Play Console (conta de desenvolvedor: US$ 25, pagamento único).
+
+### 3. Gerar o aplicativo iOS (App Store)
+
+Precisa de um Mac com Xcode: abra `ios/App/App.xcodeproj`, configure
+a assinatura com sua conta Apple Developer (US$ 99/ano) e faça o
+Archive para subir no App Store Connect.
+
+### Identidade do app
+
+- Nome: Controle Financeiro
+- ID: `com.gustavo.controlefinanceiro` (em `capacitor.config.ts`;
+  mude antes da primeira publicação, se quiser outro)
+- Ícone e tela de abertura: gerados da moeda de ouro em `assets/`
+  (`npx @capacitor/assets generate` para regenerar após trocar as imagens)
+
+## Instalar como aplicativo grátis (PWA, sem loja)
+
+O site já é um PWA: dá para instalar no celular direto do navegador,
+de graça, sem pagar Play Store nem App Store. Depois de publicar no
+Vercel, no celular:
+
+- **Android (Chrome):** abra o link, toque nos 3 pontinhos e em
+  "Instalar aplicativo" (ou "Adicionar à tela inicial"). O ícone da
+  moeda de ouro aparece na tela inicial e o app abre em tela cheia.
+- **iPhone (Safari):** abra o link, toque em Compartilhar e em
+  "Adicionar à Tela de Início".
+
+Os arquivos que fazem isso funcionar são `public/manifest.json`,
+`public/sw.js` e os ícones `public/icon-192.png` / `public/icon-512.png`.
+
+## Botão "Instalar app"
+
+O topo do site tem um botão "Instalar app" (`components/InstallButton.tsx`):
+no Chrome, Edge, Brave e Opera ele abre o convite de instalação do
+sistema; no Safari e no Firefox ele mostra o passo a passo daquele
+navegador. O Firefox no computador não permite instalar aplicativos da
+web (limitação do próprio Firefox) — nesse caso o botão explica e
+indica abrir o site no Chrome ou Edge.
