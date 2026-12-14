@@ -5,7 +5,7 @@ export default function Exportar() {
       <div className="sec-head">
         <div>
           <h2>Baixar planilha do Excel</h2>
-          <p>Os lançamentos ficam salvos neste navegador e voltam quando você reabrir a página. Baixe a planilha (.xlsx) para guardar uma cópia de segurança com resumo, lançamentos, boletos, contas, dívidas, categorias e metas — abre no Excel e no Google Planilhas, e os totais já vêm com fórmula. Se preferir, baixe o CSV ou copie um resumo para mandar para alguém.</p>
+          <p>Sua cópia de segurança: Excel com fórmulas, CSV ou link com os dados.</p>
         </div>
       </div>
       <div className="toolbar">
@@ -19,6 +19,7 @@ export default function Exportar() {
         </button>
         <button className="btn secondary" type="button" id="downloadCsv">Baixar CSV</button>
         <button className="btn secondary" type="button" id="copySummary">Copiar resumo do mês</button>
+        <button className="btn secondary" type="button" id="copyDataLink">Copiar link com meus dados</button>
         <button className="btn danger" type="button" id="clearAll">Apagar tudo e recomeçar</button>
       </div>
     </section>

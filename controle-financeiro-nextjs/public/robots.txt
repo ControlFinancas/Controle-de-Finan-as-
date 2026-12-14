@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+
+# Ao trocar para o domínio próprio, atualize esta URL (e o sitemap.xml
+# e a constante SITE_URL em lib/config.ts).
+Sitemap: https://controlefinancas-publico.vercel.app/sitemap.xml

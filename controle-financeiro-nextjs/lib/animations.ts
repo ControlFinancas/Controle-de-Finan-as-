@@ -123,6 +123,8 @@ function confetti(x,y){
     anim.onfinish=(function(el){ return function(){ el.remove(); }; })(piece);
   }
 }
+/* v12: conquistas reutilizam os mesmos confetes */
+window.__cfConfetti=confetti;
 var payForm=document.getElementById("payForm");
 if(payForm) payForm.addEventListener("submit",function(){
   setTimeout(function(){ confetti(window.innerWidth/2,window.innerHeight*0.42); },80);

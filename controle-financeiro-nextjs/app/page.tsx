@@ -1,50 +1,78 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import Header from "../components/Header";
-import QuickEntry from "../components/QuickEntry";
-import PageIntro from "../components/PageIntro";
-import Notice from "../components/Notice";
-import Resumo from "../components/Resumo";
-import Lancamentos from "../components/Lancamentos";
-import Boletos from "../components/Boletos";
-import Categorias from "../components/Categorias";
-import Metas from "../components/Metas";
-import Simulador from "../components/Simulador";
-import Exportar from "../components/Exportar";
-import Modals from "../components/Modals";
-import { initFinanceLogic } from "../lib/finance-logic";
-import { initAnimations } from "../lib/animations";
+import { useEffect, useState } from "react";
+import Landing from "../components/Landing";
+import AuthForm from "../components/AuthForm";
+import AppShell from "../components/AppShell";
+import Onboarding, { needsOnboarding } from "../components/Onboarding";
+import { getSession, signOut, type User } from "../lib/auth";
+import { resetSync } from "../lib/sync";
+import { loadSub, type Sub } from "../lib/subscription";
 
+// Um aplicativo só, freemium: página inicial → conta → aplicativo no plano
+// Grátis. O Premium (trial de 7 dias ou assinatura) destrava os recursos
+// extras; quando vence, volta ao Grátis com todos os dados preservados.
 export default function Page() {
-  const initialized = useRef(false);
+  const [ready, setReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [sub, setSub] = useState<Sub | null>(null);
+  const [authMode, setAuthMode] = useState<"login" | "signup" | null>(null);
+  const [onboarding, setOnboarding] = useState(false);
 
   useEffect(() => {
-    // A lógica original é imperativa e registra listeners no DOM uma única
-    // vez; por isso a inicialização é protegida contra execução duplicada.
-    if (initialized.current) return;
-    initialized.current = true;
-    initFinanceLogic();
-    initAnimations();
+    const u = getSession();
+    setUser(u);
+    if (u) setSub(loadSub(u.id));
+    setReady(true);
   }, []);
 
+  function handleAuthDone(u: User, isNew: boolean) {
+    // A leitura da nuvem acontece no AppShell (lib/sync.ts), comparando
+    // local × nuvem sem nunca apagar dados. Aqui só abre o app.
+    resetSync();
+    setUser(u);
+    setSub(loadSub(u.id));
+    setAuthMode(null);
+    // Conta nova passa pelas boas-vindas rápidas (3 passos, dá para pular).
+    if (isNew && needsOnboarding(u.id)) setOnboarding(true);
+  }
+
+  function logout() {
+    resetSync();
+    signOut();
+    setUser(null);
+    setSub(null);
+    setAuthMode(null);
+    setOnboarding(false);
+  }
+
+  if (!ready) return null;
+
+  if (!user) {
+    if (authMode) {
+      return (
+        <AuthForm
+          mode={authMode}
+          onModeChange={setAuthMode}
+          onDone={handleAuthDone}
+          onBack={() => setAuthMode(null)}
+        />
+      );
+    }
+    return <Landing onLogin={() => setAuthMode("login")} onSignup={() => setAuthMode("signup")} />;
+  }
+
+  if (onboarding) {
+    return <Onboarding user={user} onDone={() => setOnboarding(false)} />;
+  }
+
   return (
-    <>
-      <div id="scrollProgress" aria-hidden="true" />
-      <main className="wrap" id="appMain">
-        <Header />
-        <QuickEntry />
-        <PageIntro />
-        <Notice />
-        <Resumo />
-        <Lancamentos />
-        <Boletos />
-        <Categorias />
-        <Metas />
-        <Simulador />
-        <Exportar />
-      </main>
-      <Modals />
-    </>
+    <AppShell
+      user={user}
+      sub={sub}
+      onSubscribed={(s) => setSub(s)}
+      onCancelSub={() => setSub(null)}
+      onLogout={logout}
+    />
   );
 }

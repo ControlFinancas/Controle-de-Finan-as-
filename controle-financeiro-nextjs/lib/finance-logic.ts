@@ -1,7 +1,7 @@
 // @ts-nocheck
 // Lógica original da página estática (renda, lançamentos, boletos, metas,
 // simulador, download .xlsx/.csv), executada no navegador após a montagem.
-export function initFinanceLogic() {
+export function initFinanceLogic(userId?: string) {
 "use strict";
 var CATEGORIES = ["Moradia","Alimentação","Transporte","Saúde","Contas da casa","Cartão e dívidas","Lazer","Compras","Educação","Outros"];
 var state = {
@@ -9,26 +9,60 @@ var state = {
   month: monthKey(new Date()),
   txs: [], bills: [], goals: [],
   limits: {},
+  payday: 0, partnerName: "", debtMonthly: 0,
+  onboarded: false, recurring: [],
+  lastLaunchDate: "", streak: 0, bestStreak: 0, achievements: [], achievementsSeeded: false,
+  updatedAt: 0,
+  txQuery: "", txFilterCat: "", txFilterWho: "", fabType: "gasto",
   txType: "gasto", billType: "Boleto", billFilter: "pendentes",
   editingTx: null, editingBill: null, editingGoal: null, payingBill: null
 };
 var seq = 1;
 /* ---------- salvar no navegador (localStorage) ---------- */
-var STORAGE_KEY="controle-financeiro-v1";
+/* Na versão paga, cada conta tem sua própria chave. */
+var STORAGE_KEY = userId ? "controle-financeiro-v1:" + userId : "controle-financeiro-v1";
+function serializeState(){
+  return JSON.stringify({
+    income:state.income,save:state.save,month:state.month,
+    txs:state.txs,bills:state.bills,goals:state.goals,limits:state.limits,
+    payday:state.payday,partnerName:state.partnerName,debtMonthly:state.debtMonthly,
+    onboarded:state.onboarded,recurring:state.recurring,
+    lastLaunchDate:state.lastLaunchDate,streak:state.streak,bestStreak:state.bestStreak,
+    achievements:state.achievements,achievementsSeeded:state.achievementsSeeded,
+    updatedAt:state.updatedAt
+  });
+}
+/* Último JSON salvo/conhecido. render() chama saveState() o tempo todo;
+   só carimba updatedAt e sobe para a nuvem quando algo mudou de verdade.
+   Sem isso, abrir o app num aparelho vazio marcava o vazio como "mais
+   novo" e apagava os dados da nuvem. */
+var lastSerialized=null;
 function saveState(){
   try{
-    localStorage.setItem(STORAGE_KEY,JSON.stringify({
-      income:state.income,save:state.save,month:state.month,
-      txs:state.txs,bills:state.bills,goals:state.goals,limits:state.limits
-    }));
+    var json=serializeState();
+    if(json===lastSerialized) return;
+    /* Mudou de verdade: carimba e salva. A comparação ignora o próprio
+       carimbo para não entrar em loop. */
+    var prev=lastSerialized;
+    state.updatedAt=Date.now();
+    json=serializeState();
+    if(prev!==null){
+      try{
+        var a=JSON.parse(prev), b=JSON.parse(json);
+        delete a.updatedAt; delete b.updatedAt;
+        if(JSON.stringify(a)===JSON.stringify(b)){ lastSerialized=json; return; }
+      }catch(e){}
+    }
+    lastSerialized=json;
+    localStorage.setItem(STORAGE_KEY,json);
+    try{
+      var cloud = typeof window!=="undefined" ? (window as any).__cfCloudSave : null;
+      if(cloud) cloud(json);
+    }catch(e){}
   }catch(e){}
 }
-function loadSaved(){
-  try{
-    var raw=localStorage.getItem(STORAGE_KEY);
-    if(!raw) return;
-    var d=JSON.parse(raw);
-    if(!d||typeof d!=="object") return;
+function applyData(d){
+    if(!d||typeof d!=="object") return false;
     if(typeof d.income==="number") state.income=d.income;
     if(typeof d.save==="number") state.save=d.save;
     if(typeof d.month==="string"&&/^\d{4}-\d{2}$/.test(d.month)) state.month=d.month;
@@ -36,15 +70,84 @@ function loadSaved(){
     if(Array.isArray(d.bills)) state.bills=d.bills;
     if(Array.isArray(d.goals)) state.goals=d.goals;
     if(d.limits&&typeof d.limits==="object") state.limits=d.limits;
+    if(typeof d.payday==="number"&&d.payday>=1&&d.payday<=31) state.payday=Math.round(d.payday);
+    if(typeof d.partnerName==="string") state.partnerName=d.partnerName.slice(0,30);
+    if(typeof d.debtMonthly==="number"&&d.debtMonthly>0) state.debtMonthly=d.debtMonthly;
+    if(d.onboarded===true) state.onboarded=true;
+    if(Array.isArray(d.recurring)) state.recurring=d.recurring;
+    if(typeof d.lastLaunchDate==="string") state.lastLaunchDate=d.lastLaunchDate;
+    if(typeof d.streak==="number"&&d.streak>=0) state.streak=Math.round(d.streak);
+    if(typeof d.bestStreak==="number"&&d.bestStreak>=0) state.bestStreak=Math.round(d.bestStreak);
+    if(Array.isArray(d.achievements)) state.achievements=d.achievements.filter(function(x){return typeof x==="string";});
+    if(d.achievementsSeeded===true) state.achievementsSeeded=true;
+    if(typeof d.updatedAt==="number"&&d.updatedAt>0) state.updatedAt=d.updatedAt;
     var max=0;
-    state.txs.concat(state.bills,state.goals).forEach(function(it){
+    state.txs.concat(state.bills,state.goals,state.recurring).forEach(function(it){
       var m=/^id(\d+)_/.exec(String(it&&it.id||""));
       if(m&&+m[1]>max) max=+m[1];
     });
     seq=max+1;
+    return true;
+}
+function loadSaved(){
+  try{
+    var raw=localStorage.getItem(STORAGE_KEY);
+    if(raw) applyData(JSON.parse(raw));
   }catch(e){}
+  /* Linha de base: o que foi carregado não é "mudança" e não sobe
+     para a nuvem só por abrir o app. */
+  try{ lastSerialized=serializeState(); }catch(e){}
+}
+/* ---------- receber dados por link (#dados=...) ---------- */
+/* O bot do WhatsApp / o Muse gera um link com os dados da pessoa; quem */
+/* abre o link entra no site com tudo já lançado e calculado. */
+function b64urlEncode(str){
+  return btoa(unescape(encodeURIComponent(str))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function b64urlDecode(str){
+  try{
+    var s=str.replace(/-/g,"+").replace(/_/g,"/");
+    while(s.length%4) s+="=";
+    return decodeURIComponent(escape(atob(s)));
+  }catch(e){ return null; }
+}
+function dataLink(){
+  var data={income:state.income,save:state.save,month:state.month,txs:state.txs,bills:state.bills,goals:state.goals,limits:state.limits,payday:state.payday,partnerName:state.partnerName,debtMonthly:state.debtMonthly,recurring:state.recurring};
+  return window.location.origin+window.location.pathname+"#dados="+b64urlEncode(JSON.stringify(data));
+}
+function loadFromLink(){
+  try{
+    var h=window.location.hash||"";
+    if(h.indexOf("#dados=")!==0) return false;
+    var json=b64urlDecode(h.slice(7));
+    if(!json) return false;
+    var d=JSON.parse(json);
+    if(!d||typeof d!=="object") return false;
+    if(typeof d.income==="number") state.income=d.income;
+    if(typeof d.save==="number") state.save=d.save;
+    if(typeof d.month==="string"&&/^\d{4}-\d{2}$/.test(d.month)) state.month=d.month;
+    if(Array.isArray(d.txs)) state.txs=d.txs;
+    if(Array.isArray(d.bills)) state.bills=d.bills;
+    if(Array.isArray(d.goals)) state.goals=d.goals;
+    if(d.limits&&typeof d.limits==="object") state.limits=d.limits;
+    if(typeof d.payday==="number"&&d.payday>=1&&d.payday<=31) state.payday=Math.round(d.payday);
+    if(typeof d.partnerName==="string") state.partnerName=d.partnerName.slice(0,30);
+    if(typeof d.debtMonthly==="number"&&d.debtMonthly>0) state.debtMonthly=d.debtMonthly;
+    if(Array.isArray(d.recurring)) state.recurring=d.recurring;
+    var max=0;
+    state.txs.concat(state.bills,state.goals,state.recurring).forEach(function(it){
+      var m=/^id(\d+)_/.exec(String(it&&it.id||""));
+      if(m&&+m[1]>max) max=+m[1];
+    });
+    seq=max+1;
+    saveState();
+    if(window.history&&window.history.replaceState) window.history.replaceState(null,"",window.location.pathname+window.location.search);
+    toast("Dados recebidos! Tudo já lançado e calculado.");
+    return true;
+  }catch(e){ return false; }
 }
 loadSaved();
+var cameFromLink=loadFromLink();
 function uid(){ return "id" + (seq++) + "_" + Date.now(); }
 function $(id){ return document.getElementById(id); }
 var fmt = new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"});
@@ -75,7 +178,18 @@ function animateMoney(el,to){
 }
 var seenItems={};
 function popClass(id){ if(seenItems[id]) return ""; seenItems[id]=true; return " pop-in"; }
-function toast(msg){ var t=$("toast"); t.textContent=msg; t.classList.add("show"); setTimeout(function(){t.classList.remove("show");},2600); }
+var toastQueue=[],toastBusy=false;
+function toast(msg){
+  toastQueue.push(msg);
+  if(toastBusy) return;
+  toastBusy=true;
+  (function next(){
+    var t=$("toast"),m=toastQueue.shift();
+    if(m===undefined){ toastBusy=false; t.classList.remove("show"); return; }
+    t.textContent=m; t.classList.add("show");
+    setTimeout(next,2400);
+  })();
+}
 
 /* ---------- calculations ---------- */
 function monthRange(){
@@ -126,7 +240,7 @@ function render(){
   var big=$("perDay"); animateMoney(big,c.perDay);
   big.classList.toggle("neg",c.perDay<0);
   if(c.incomeTotal<=0){
-    $("heroExplain").textContent="Preencha sua renda abaixo para ver quanto pode gastar por dia sem estourar o mês.";
+    $("heroExplain").textContent="Preencha sua renda em “Meu mês” para ver quanto pode gastar por dia.";
   } else if(c.free<0){
     $("heroExplain").textContent="Atenção: gastos, contas a pagar e a meta de economia passam da renda em "+money(-c.free)+". Reduza algum gasto ou ajuste a meta de guardar.";
   } else {
@@ -154,21 +268,39 @@ function render(){
   $("billOverdueCount").textContent=c.overdueCount===0?"nada vencido":c.overdueCount+(c.overdueCount===1?" conta vencida":" contas vencidas");
   animateMoney($("billPaidTotal"),c.paidMonth);
   $("billPaidCount").textContent=c.paidCount===0?"nenhum pagamento confirmado":c.paidCount+(c.paidCount===1?" pagamento confirmado":" pagamentos confirmados");
-  renderTxs(); renderBills(); renderCats(c); renderGoals(); renderSim();
+  renderTxs(); renderBills(); renderCats(c); renderGoals(); renderSim(); renderExtras(c);
 }
 
 function renderTxs(){
   var list=$("txList");
-  var items=state.txs.filter(function(t){return inMonth(t.date);})
-    .sort(function(a,b){return b.date.localeCompare(a.date);});
+  var monthItems=state.txs.filter(function(t){return inMonth(t.date);});
+  var q=state.txQuery.trim().toLowerCase();
+  var items=monthItems.filter(function(t){
+    if(q&&t.desc.toLowerCase().indexOf(q)<0) return false;
+    if(state.txFilterCat==="receita"&&t.type!=="receita") return false;
+    if(state.txFilterCat&&state.txFilterCat!=="receita"&&(t.type!=="gasto"||t.category!==state.txFilterCat)) return false;
+    if(state.txFilterWho&&((t.who||"Eu")!==state.txFilterWho)) return false;
+    return true;
+  }).sort(function(a,b){return b.date.localeCompare(a.date);});
+  var summary=$("txFilterSummary");
+  if(summary){
+    if(q||state.txFilterCat||state.txFilterWho){
+      var total=items.reduce(function(sum,t){return sum+(t.type==="receita"?t.value:-t.value);},0);
+      summary.innerHTML=items.length+(items.length===1?" lançamento encontrado":" lançamentos encontrados")+
+        " · saldo do filtro: <strong>"+money(total)+"</strong>";
+      summary.hidden=false;
+    } else summary.hidden=true;
+  }
   if(!items.length){
-    list.innerHTML='<div class="empty">Nenhum lançamento neste mês ainda.<br>Adicione seu primeiro gasto ou receita extra ao lado.</div>';
+    list.innerHTML=monthItems.length
+      ? '<div class="empty">Nada encontrado com essa busca/filtro.<br>Limpe a busca para ver todos os lançamentos do mês.</div>'
+      : '<div class="empty">Nenhum lançamento neste mês ainda.<br>Adicione seu primeiro gasto ou receita extra ao lado — ou toque no botão “+ Lançar”.</div>';
     return;
   }
   list.innerHTML=items.map(function(t){
     var isRec=t.type==="receita";
     return '<div class="item'+popClass(t.id)+'"><div class="item-main"><div class="item-title">'+esc(t.desc)+'</div>'+
-      '<div class="item-meta"><span class="chip">'+(isRec?"Receita extra":esc(t.category))+'</span>'+fmtDate(t.date)+(t.fromBill?' · pagamento de conta':'')+'</div></div>'+
+      '<div class="item-meta"><span class="chip">'+(isRec?"Receita extra":esc(t.category))+'</span>'+(t.recurringId?'<span class="chip recurring">recorrente</span>':'')+fmtDate(t.date)+(t.fromBill?' · pagamento de conta':'')+(t.who&&t.who!=="Eu"?' · lançado por '+esc(t.who):'')+'</div></div>'+
       '<div class="item-right"><div class="item-amount" style="color:'+(isRec?"var(--green)":"var(--red)")+'">'+(isRec?"+":"−")+" "+money(t.value)+'</div>'+
       '<div class="actions"><button class="btn secondary small" data-edit-tx="'+t.id+'">Editar</button>'+
       '<button class="btn danger small" data-del-tx="'+t.id+'">Apagar</button></div></div></div>';
@@ -344,7 +476,8 @@ $("txTypeReceita").addEventListener("click",function(){setTxType("receita");});
 $("txForm").addEventListener("submit",function(e){
   e.preventDefault();
   var data={type:state.txType,desc:$("txDesc").value.trim(),value:num($("txValue")),
-    date:$("txDate").value,category:state.txType==="gasto"?$("txCat").value:"Outros"};
+    date:$("txDate").value,category:state.txType==="gasto"?$("txCat").value:"Outros",
+    who:($("txWho")&&$("txWho").value)||"Eu"};
   if(!data.desc||data.value<=0||!data.date) return;
   if(state.editingTx){
     var t=state.txs.find(function(x){return x.id===state.editingTx;});
@@ -352,6 +485,8 @@ $("txForm").addEventListener("submit",function(e){
     toast("Lançamento atualizado.");
   } else {
     data.id=uid(); data.fromBill=null; state.txs.push(data);
+    maybeCreateRecurring(data);
+    noteLaunch();
     toast(data.type==="gasto"?"Gasto adicionado.":"Receita adicionada.");
   }
   resetTxForm(); render();
@@ -428,7 +563,8 @@ $("payForm").addEventListener("submit",function(e){
   var b=state.bills.find(function(x){return x.id===state.payingBill;});
   if(!b){ closePay(); return; }
   b.status="paga"; b.paidDate=$("payDate").value||todayKey;
-  state.txs.push({id:uid(),type:"gasto",desc:b.name,value:b.value,date:b.paidDate,category:b.category,fromBill:b.id});
+  state.txs.push({id:uid(),type:"gasto",desc:b.name,value:b.value,date:b.paidDate,category:b.category,fromBill:b.id,who:"Eu"});
+  noteLaunch();
   closePay(); render();
   toast("Pagamento confirmado: "+b.name+".");
 });
@@ -461,11 +597,13 @@ document.addEventListener("click",function(e){
     var t=state.txs.find(function(x){return x.id===id;}); if(!t) return;
     state.editingTx=id; setTxType(t.type);
     $("txDesc").value=t.desc; $("txValue").value=t.value; $("txDate").value=t.date; $("txCat").value=t.category;
+    if($("txWho")) $("txWho").value=(t.who==="Eu"||t.who===state.partnerName)?t.who:"Eu";
     $("txCancelEdit").hidden=false; $("txSubmit").textContent="Salvar alterações";
     $("txDesc").focus(); $("lancamentos").scrollIntoView({behavior:"smooth"});
   } else if(el.hasAttribute("data-del-tx")){
     id=el.getAttribute("data-del-tx");
     var tx=state.txs.find(function(x){return x.id===id;});
+    if(tx&&!window.confirm("Apagar o lançamento “"+tx.desc+"” de "+money(tx.value)+"?")) return;
     state.txs=state.txs.filter(function(x){return x.id!==id;});
     if(tx&&tx.fromBill){
       var b=state.bills.find(function(x){return x.id===tx.fromBill;});
@@ -718,18 +856,18 @@ function buildExcelSheets(){
   ]};
 
   var txs=state.txs.slice().sort(function(a,b){return a.date.localeCompare(b.date);});
-  var txRows=[[xH("Data"),xH("Tipo"),xH("Descrição"),xH("Categoria"),xH("Valor")]];
+  var txRows=[[xH("Data"),xH("Tipo"),xH("Descrição"),xH("Categoria"),xH("Valor"),xH("Quem lançou")]];
   txs.forEach(function(t){
     txRows.push([xD(t.date),xT(t.type==="receita"?"Receita":"Gasto"),xT(t.desc),
-      xT(t.type==="receita"?"—":t.category),xM(t.type==="receita"?t.value:-t.value)]);
+      xT(t.type==="receita"?"—":t.category),xM(t.type==="receita"?t.value:-t.value),xT(t.who||"Eu")]);
   });
   if(txs.length){
     var txTotal=txs.reduce(function(sum,t){return sum+(t.type==="receita"?t.value:-t.value);},0);
     txRows.push([xL("Total de todos os lançamentos (receitas − gastos)"),null,null,null,
       xF("SUM(E2:E"+(txs.length+1)+")",txTotal,7)]);
   }
-  var lancamentos={name:"Lançamentos",cols:[14,12,42,22,16],freeze:true,landscape:true,
-    filter:txs.length?"A1:E"+(txs.length+1):null,
+  var lancamentos={name:"Lançamentos",cols:[14,12,42,22,16,16],freeze:true,landscape:true,
+    filter:txs.length?"A1:F"+(txs.length+1):null,
     merges:txs.length?["A"+(txs.length+2)+":D"+(txs.length+2)]:null,rows:txRows};
 
   var bills=state.bills.slice().sort(function(a,b){return (a.due||"").localeCompare(b.due||"");});
@@ -882,12 +1020,29 @@ $("copySummary").addEventListener("click",function(){
   }
 });
 
+/* link com os dados (para o bot do WhatsApp / Muse) */
+$("copyDataLink").addEventListener("click",function(){
+  var link=dataLink();
+  function done(){ toast("Link copiado! Quem abrir entra com seus dados já lançados."); }
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(link).then(done,function(){fallback();});
+  } else fallback();
+  function fallback(){
+    var ta=document.createElement("textarea"); ta.value=link; document.body.appendChild(ta);
+    ta.select(); try{document.execCommand("copy"); done();}catch(e){ toast("Não foi possível copiar automaticamente."); }
+    ta.remove();
+  }
+});
+
 /* clear */
 $("clearAll").addEventListener("click",function(){$("clearModal").classList.add("open");});
 $("clearCancel").addEventListener("click",function(){$("clearModal").classList.remove("open");});
 $("clearModal").addEventListener("click",function(e){ if(e.target===this) this.classList.remove("open"); });
 $("clearConfirm").addEventListener("click",function(){
   state.income=0; state.save=0; state.txs=[]; state.bills=[]; state.goals=[]; state.limits={};
+  state.payday=0; state.partnerName=""; state.debtMonthly=0;
+  state.recurring=[]; state.lastLaunchDate=""; state.streak=0; state.bestStreak=0;
+  state.achievements=[]; state.achievementsSeeded=true;
   $("incomeInput").value=""; $("saveInput").value="";
   resetTxForm(); resetBillForm(); resetGoalForm();
   $("clearModal").classList.remove("open");
@@ -975,7 +1130,8 @@ $("quickForm").addEventListener("submit",function(e){
   }
   if(p.kind==="receita"||p.kind==="gasto"){
     state.txs.push({id:uid(),type:p.kind,desc:p.desc,value:p.value,date:dateKey(new Date()),
-      category:guessCategory(p.desc),fromBill:null});
+      category:guessCategory(p.desc),fromBill:null,who:"Eu"});
+    noteLaunch();
     render();
     quickFeedback("Lançado: "+(p.kind==="receita"?"receita":"gasto")+" de "+money(p.value)+" — "+p.desc+".");
     toast(p.kind==="receita"?"Receita adicionada.":"Gasto adicionado.");
@@ -998,6 +1154,616 @@ document.querySelectorAll("[data-quick-example]").forEach(function(b){
     $("quickInput").focus();
   });
 });
+
+
+/* ---------- v9: salário, semana, nome limpo, casal, alerta, recibo ---------- */
+function nextPayday(){
+  if(!state.payday) return null;
+  var today=new Date(); today.setHours(0,0,0,0);
+  function paydayIn(y,m){
+    var last=new Date(y,m+1,0).getDate();
+    return new Date(y,m,Math.min(state.payday,last));
+  }
+  var d=paydayIn(today.getFullYear(),today.getMonth());
+  if(d<today) d=paydayIn(today.getFullYear(),today.getMonth()+1);
+  return {date:d,days:Math.round((d-today)/86400000)};
+}
+function setIfIdle(el,value){
+  if(el&&document.activeElement!==el&&String(el.value)!==String(value)) el.value=value;
+}
+function renderExtras(c){
+  /* --- alerta de vencimento (visível em qualquer aba) --- */
+  var alertEl=$("billAlert");
+  if(alertEl){
+    var today=new Date(); today.setHours(0,0,0,0);
+    var urgent=state.bills.filter(function(b){
+      if(b.status!=="pendente") return false;
+      var due=parseDate(b.due);
+      return due&&Math.round((due-today)/86400000)<=3;
+    }).sort(function(a,b){return (a.due||"").localeCompare(b.due||"");});
+    if(urgent.length){
+      var overdueN=urgent.filter(function(b){return parseDate(b.due)<today;}).length;
+      var total=urgent.reduce(function(sum,b){return sum+b.value;},0);
+      alertEl.innerHTML="<strong>Atenção:</strong> "+urgent.length+(urgent.length===1?" conta vence":" contas vencem")+
+        " em até 3 dias"+(overdueN>0?" ("+overdueN+" já vencida"+(overdueN===1?"":"s")+")":"")+
+        " — total de "+money(total)+". Primeira: "+esc(urgent[0].name)+" ("+money(urgent[0].value)+", "+fmtDate(urgent[0].due)+"). Veja em Boletos e dívidas ou monte o plano em Nome limpo.";
+      alertEl.hidden=false;
+    } else alertEl.hidden=true;
+  }
+  /* --- sobreviver até o salário --- */
+  var np=nextPayday(), payInfo=$("paydayInfo");
+  setIfIdle($("paydayInput"),state.payday||"");
+  if(payInfo){
+    if(!np){
+      payInfo.innerHTML="Informe o dia em que você recebe para ver quantos dias faltam e quanto pode gastar por dia até lá.";
+    } else {
+      var perDayUntil=c.free/Math.max(1,np.days);
+      payInfo.innerHTML=(np.days===0
+        ? "<strong>Hoje é dia de salário.</strong> "
+        : "Faltam <strong>"+np.days+(np.days===1?" dia":" dias")+"</strong> para o salário ("+fmtDate(dateKey(np.date))+"). ")+
+        "Sobra livre de <strong>"+money(c.free)+"</strong> — dá para gastar <strong>"+money(perDayUntil)+" por dia</strong> até lá sem quebrar o mês.";
+    }
+  }
+  /* --- resumo da semana --- */
+  var weekStart=new Date(); weekStart.setHours(0,0,0,0); weekStart.setDate(weekStart.getDate()-6);
+  var weekSpent=0,biggest=null;
+  state.txs.forEach(function(t){
+    if(t.type!=="gasto") return;
+    var d=parseDate(t.date);
+    if(d&&d>=weekStart&&d<=new Date()){
+      weekSpent+=t.value;
+      if(!biggest||t.value>biggest.value) biggest=t;
+    }
+  });
+  var weekly=$("weeklyInfo");
+  if(weekly){
+    weekly.innerHTML="Você gastou <strong>"+money(weekSpent)+"</strong> nos últimos 7 dias."+
+      (biggest?" Maior gasto: <strong>"+esc(biggest.desc)+"</strong> ("+money(biggest.value)+").":" Nenhum gasto lançado na semana.")+
+      " Sobra livre: <strong>"+money(c.free)+"</strong>"+(np?" até o salário em "+fmtDate(dateKey(np.date))+".":".");
+  }
+  var weeklyWhats=$("weeklyWhats");
+  if(weeklyWhats){
+    var msg="Meu resumo da semana no Controle Financeiro:\n"+
+      "• Gastei "+money(weekSpent)+" nos últimos 7 dias\n"+
+      (biggest?"• Maior gasto: "+biggest.desc+" ("+money(biggest.value)+")\n":"")+
+      "• Sobra livre: "+money(c.free)+(np?" até o salário ("+fmtDate(dateKey(np.date))+")":"")+"\n"+
+      "• Pode gastar hoje: "+money(c.perDay);
+    weeklyWhats.href="https://wa.me/?text="+encodeURIComponent(msg);
+  }
+  /* --- modo casal --- */
+  setIfIdle($("partnerNameInput"),state.partnerName||"");
+  var whoSel=$("txWho");
+  if(whoSel){
+    var current=whoSel.value||"Eu";
+    var opts='<option value="Eu">Eu</option>';
+    if(state.partnerName) opts+='<option value="'+esc(state.partnerName)+'">'+esc(state.partnerName)+'</option>';
+    if(whoSel.innerHTML!==opts) whoSel.innerHTML=opts;
+    whoSel.value=(current==="Eu"||current===state.partnerName)?current:"Eu";
+  }
+  var couple=$("coupleTotals");
+  if(couple){
+    if(!state.partnerName){
+      couple.innerHTML="Coloque o nome do parceiro(a) para separar quem lançou cada gasto.";
+    } else {
+      var mine=0,theirs=0;
+      state.txs.forEach(function(t){
+        if(t.type!=="gasto"||!inMonth(t.date)) return;
+        if(t.who===state.partnerName) theirs+=t.value; else mine+=t.value;
+      });
+      couple.innerHTML="Gastos do mês — <strong>Eu: "+money(mine)+"</strong> · <strong>"+esc(state.partnerName)+": "+money(theirs)+"</strong>.";
+    }
+  }
+  renderDebtPlan();
+  renderV12(c);
+}
+function renderDebtPlan(){
+  var list=$("debtPlanList"), summary=$("debtPlanSummary");
+  if(!list||!summary) return;
+  setIfIdle($("debtMonthlyInput"),state.debtMonthly||"");
+  var debts=state.bills.filter(function(b){return b.status==="pendente";})
+    .sort(function(a,b){return b.value-a.value;});
+  var total=debts.reduce(function(sum,b){return sum+b.value;},0);
+  if(!debts.length){
+    summary.innerHTML="Nenhuma dívida ou boleto pendente. Nome limpo!";
+    list.innerHTML='<div class="empty">Nada pendente por aqui.<br>Cadastre boletos e dívidas na aba “Boletos e dívidas” para montar o plano.</div>';
+    return;
+  }
+  if(!(state.debtMonthly>0)){
+    summary.innerHTML="Você tem <strong>"+debts.length+(debts.length===1?" pendência":" pendências")+"</strong> somando <strong>"+money(total)+"</strong>. Informe quanto consegue pagar por mês para ver em quanto tempo quita tudo.";
+  } else {
+    var months=Math.ceil(total/state.debtMonthly);
+    var clear=new Date(); clear.setMonth(clear.getMonth()+months);
+    summary.innerHTML="Pagando <strong>"+money(state.debtMonthly)+" por mês</strong>, você quita os <strong>"+money(total)+"</strong> em <strong>"+months+(months===1?" mês":" meses")+"</strong> — livre por volta de <strong>"+fmtDate(dateKey(clear))+"</strong>. Ordem: maior dívida primeiro.";
+  }
+  /* simulação mês a mês na ordem da lista */
+  var remaining=debts.map(function(b){return b.value;});
+  var clearMonth=debts.map(function(){return null;});
+  if(state.debtMonthly>0){
+    var month=0,guard=0;
+    while(remaining.some(function(v){return v>0.004;})&&guard<600){
+      month++; guard++;
+      var budget=state.debtMonthly;
+      for(var i=0;i<remaining.length&&budget>0;i++){
+        if(remaining[i]<=0) continue;
+        var pay=Math.min(remaining[i],budget);
+        remaining[i]-=pay; budget-=pay;
+        if(remaining[i]<=0.004&&clearMonth[i]===null) clearMonth[i]=month;
+      }
+    }
+  }
+  list.innerHTML=debts.map(function(b,i){
+    var when="";
+    if(clearMonth[i]){
+      var d=new Date(); d.setMonth(d.getMonth()+clearMonth[i]);
+      when='<span class="chip paid">Quitada no mês '+clearMonth[i]+' ('+fmtDate(dateKey(d))+')</span>';
+    }
+    return '<div class="item"><div class="item-main"><div class="item-title">'+(i+1)+'. '+esc(b.name)+'</div>'+
+      '<div class="item-meta">'+billChip(b)+when+'<br>Vencimento: '+fmtDate(b.due)+'</div></div>'+
+      '<div class="item-right"><div class="item-amount">'+money(b.value)+'</div></div></div>';
+  }).join("");
+}
+if($("paydayInput")) $("paydayInput").addEventListener("input",function(){
+  var v=parseInt(this.value,10);
+  state.payday=(v>=1&&v<=31)?v:0;
+  render();
+});
+if($("partnerNameInput")) $("partnerNameInput").addEventListener("input",function(){
+  state.partnerName=this.value.trim().slice(0,30);
+  render();
+});
+if($("debtMonthlyInput")) $("debtMonthlyInput").addEventListener("input",function(){
+  state.debtMonthly=num(this);
+  render();
+});
+if($("invitePartner")) $("invitePartner").addEventListener("click",function(){
+  var link=dataLink();
+  function done(){ toast("Link de convite copiado! Mande para seu parceiro(a) no WhatsApp."); }
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(link).then(done,function(){fallback();});
+  } else fallback();
+  function fallback(){
+    var ta=document.createElement("textarea"); ta.value=link; document.body.appendChild(ta);
+    ta.select(); try{document.execCommand("copy"); done();}catch(e){ toast("Não foi possível copiar automaticamente."); }
+    ta.remove();
+  }
+});
+document.querySelectorAll("[data-add-value]").forEach(function(b){
+  b.addEventListener("click",function(){
+    var target=$(b.getAttribute("data-add-target")||"txValue");
+    if(!target) return;
+    var add=parseFloat(b.getAttribute("data-add-value"))||0;
+    var cur=parseFloat(String(target.value).replace(",","."))||0;
+    target.value=(Math.round((cur+add)*100)/100).toFixed(2);
+    target.focus();
+  });
+});
+/* foto do recibo: OCR preguiçoso via CDN (tesseract.js), só quando usado */
+var ocrLoading=null;
+function loadOcr(){
+  if(window.Tesseract) return Promise.resolve(window.Tesseract);
+  if(ocrLoading) return ocrLoading;
+  ocrLoading=new Promise(function(resolve,reject){
+    var sc=document.createElement("script");
+    sc.src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+    sc.onload=function(){ window.Tesseract?resolve(window.Tesseract):reject(new Error("ocr")); };
+    sc.onerror=function(){ ocrLoading=null; reject(new Error("ocr")); };
+    document.head.appendChild(sc);
+  });
+  return ocrLoading;
+}
+function receiptStatus(msg){ var el=$("receiptStatus"); if(el) el.textContent=msg; }
+if($("receiptBtn")&&$("receiptInput")){
+  $("receiptBtn").addEventListener("click",function(){ $("receiptInput").click(); });
+  $("receiptInput").addEventListener("change",function(){
+    var file=this.files&&this.files[0];
+    this.value="";
+    if(!file) return;
+    receiptStatus("Lendo a foto do recibo… pode levar alguns segundos na primeira vez.");
+    loadOcr().then(function(Tesseract){
+      return Tesseract.recognize(file,"por");
+    }).then(function(result){
+      var text=(result&&result.data&&result.data.text)||"";
+      var values=[],m,re=/(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2}|\d+,\d{2})/g;
+      while((m=re.exec(text))!==null){
+        var v=parseFloat(m[1].replace(/\./g,"").replace(",","."));
+        if(isFinite(v)&&v>0&&v<100000) values.push(v);
+      }
+      if(!values.length){
+        receiptStatus("Não consegui ler um valor nessa foto. Sem problema: lance na mão aqui em cima.");
+        return;
+      }
+      var value=Math.max.apply(null,values);
+      var lines=text.split(/\n/).map(function(l){return l.trim();}).filter(function(l){return l.length>=3;});
+      var desc="";
+      for(var i=0;i<lines.length;i++){
+        var l=lines[i];
+        if(/[A-Za-zÀ-ÿ]{3,}/.test(l)&&!/total|cnpj|cpf|valor|troco|dinheiro|cart[aã]o|data|hora|cupom|nota/i.test(l)){
+          desc=l.replace(/\s+/g," ").slice(0,40);
+          break;
+        }
+      }
+      setTxType("gasto");
+      $("txValue").value=value.toFixed(2);
+      if(desc&&!$("txDesc").value) $("txDesc").value=desc.charAt(0).toUpperCase()+desc.slice(1).toLowerCase();
+      receiptStatus("Li "+money(value)+" na foto e preenchi para você. Confira descrição, valor e categoria — depois toque em “Adicionar gasto”.");
+      $("txValue").focus();
+    }).catch(function(){
+      receiptStatus("Não consegui ler a foto agora (pode ser a internet). Sem problema: lance na mão aqui em cima.");
+    });
+  });
+}
+
+
+/* ---------- v12: retenção — streak, conquistas, recorrentes, gráficos,
+   resumo do dia, busca/filtro e lançamento rápido ---------- */
+var CAT_COLORS=["#0b6b4f","#1d5fa8","#b7791f","#c2457a","#6d4fc2","#0e7c86","#c2512f","#2e7d32","#455a64","#8a6d3b"];
+function dayOffsetKey(offset){
+  var d=new Date(); d.setHours(0,0,0,0); d.setDate(d.getDate()+offset);
+  return dateKey(d);
+}
+function effectiveStreak(){
+  if(state.lastLaunchDate===dayOffsetKey(0)||state.lastLaunchDate===dayOffsetKey(-1)) return state.streak;
+  return 0;
+}
+function deriveStreakFromTxs(){
+  if(state.lastLaunchDate||!state.txs.length) return;
+  var days={};
+  state.txs.forEach(function(t){ if(t.date&&t.date<=dayOffsetKey(0)) days[t.date]=true; });
+  var keys=Object.keys(days).sort();
+  if(!keys.length) return;
+  var run=1;
+  for(var i=keys.length-1;i>0;i--){
+    var prev=parseDate(keys[i]); prev.setDate(prev.getDate()-1);
+    if(days[dateKey(prev)]) run++; else break;
+  }
+  state.lastLaunchDate=keys[keys.length-1];
+  state.streak=run;
+  state.bestStreak=Math.max(state.bestStreak,run);
+}
+function noteLaunch(){
+  var today=dayOffsetKey(0);
+  if(state.lastLaunchDate!==today){
+    state.streak=(state.lastLaunchDate===dayOffsetKey(-1))?state.streak+1:1;
+    state.lastLaunchDate=today;
+    if(state.streak>state.bestStreak) state.bestStreak=state.streak;
+  }
+  checkAchievements();
+}
+var ACHIEVEMENTS=[
+  {id:"primeiro-lancamento",title:"Primeiro lançamento",desc:"Você começou a controlar o mês.",
+   icon:'<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+   test:function(){return state.txs.length>=1;}},
+  {id:"sete-dias",title:"7 dias seguidos",desc:"Uma semana lançando todo dia.",
+   icon:'<path d="M12 3c1 3-2 4.5-2 7a4.5 4.5 0 0 0 9 0c0-1.5-.5-2.5-1.2-3.8-.3 1-1 1.8-1.8 2.3C15.6 6 14 4.2 12 3Z"/><path d="M8.5 13.5A4.5 4.5 0 1 0 12 21a4.5 4.5 0 0 0 3.5-7.5"/>',
+   test:function(){return state.bestStreak>=7;}},
+  {id:"primeiro-boleto-pago",title:"Primeiro boleto pago",desc:"Conta confirmada, sem esquecer.",
+   icon:'<path d="M6 3h12v18l-2-1.6L14 21l-2-1.6L10 21l-2-1.6L6 21Z"/><polyline points="9 12 11.2 14.2 15 10"/>',
+   test:function(){return state.bills.some(function(b){return b.status==="paga";});}},
+  {id:"meta-atingida",title:"Meta atingida",desc:"Objetivo guardado por completo.",
+   icon:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>',
+   test:function(){return state.goals.some(function(g){return g.target>0&&g.saved>=g.target;});}},
+  {id:"trinta-lancamentos",title:"30 lançamentos",desc:"O hábito pegou de vez.",
+   icon:'<path d="M4 6h16M4 12h16M4 18h10"/><polyline points="16 17 18 19 21 15.5"/>',
+   test:function(){return state.txs.length>=30;}}
+];
+function earnedAchievements(){
+  return ACHIEVEMENTS.filter(function(a){ try{return a.test();}catch(e){return false;} })
+    .map(function(a){return a.id;});
+}
+function seedAchievements(){
+  deriveStreakFromTxs();
+  if(!state.achievementsSeeded){
+    state.achievements=earnedAchievements();
+    state.achievementsSeeded=true;
+  }
+}
+function checkAchievements(){
+  if(!state.achievementsSeeded) return;
+  var fresh=earnedAchievements().filter(function(id){return state.achievements.indexOf(id)<0;});
+  if(!fresh.length) return;
+  fresh.forEach(function(id){ state.achievements.push(id); });
+  var first=ACHIEVEMENTS.find(function(a){return a.id===fresh[0];});
+  toast("Conquista desbloqueada: "+(first?first.title:fresh[0])+"!");
+  try{
+    var confetti=window.__cfConfetti;
+    if(confetti) confetti(window.innerWidth/2,window.innerHeight*0.4);
+  }catch(e){}
+}
+function renderAchievements(){
+  var list=$("achievementsList"), count=$("achievementsCount");
+  if(count){
+    var eff=effectiveStreak();
+    count.textContent=state.achievements.length+" de "+ACHIEVEMENTS.length+" conquistas · sequência atual: "+
+      eff+(eff===1?" dia":" dias")+(state.bestStreak>eff?" (recorde: "+state.bestStreak+")":"");
+  }
+  if(!list) return;
+  list.innerHTML=ACHIEVEMENTS.map(function(a){
+    var unlocked=state.achievements.indexOf(a.id)>=0;
+    return '<div class="badge '+(unlocked?"unlocked":"locked")+'">'+
+      '<span class="badge-icon" aria-hidden="true"><svg viewBox="0 0 24 24">'+a.icon+'</svg></span>'+
+      '<strong>'+esc(a.title)+'</strong><small>'+esc(a.desc)+'</small>'+
+      '<small>'+(unlocked?"Desbloqueada":"Ainda não")+'</small></div>';
+  }).join("");
+}
+/* recorrentes: modelo mensal que lança sozinho quando vence o dia */
+function maybeCreateRecurring(tx){
+  var box=$("txRecurring");
+  if(!box||!box.checked) return;
+  box.checked=false;
+  var rec={id:uid(),desc:tx.desc,value:tx.value,category:tx.category,type:tx.type,
+    day:parseDate(tx.date).getDate(),who:tx.who||"Eu",
+    lastGenerated:tx.date.slice(0,7),active:true};
+  state.recurring.push(rec);
+  tx.recurringId=rec.id;
+}
+function generateRecurring(){
+  var now=new Date(), mk=monthKey(now);
+  var lastDay=new Date(now.getFullYear(),now.getMonth()+1,0).getDate();
+  var created=[];
+  state.recurring.forEach(function(rec){
+    if(rec.active===false) return;
+    if(rec.lastGenerated&&rec.lastGenerated>=mk) return;
+    var day=Math.min(Math.max(1,rec.day||1),lastDay);
+    if(now.getDate()<day) return;
+    state.txs.push({id:uid(),type:rec.type||"gasto",desc:rec.desc,value:rec.value,
+      date:mk+"-"+pad(day),category:rec.category||"Outros",fromBill:null,
+      who:rec.who||"Eu",recurringId:rec.id});
+    rec.lastGenerated=mk;
+    created.push(rec);
+  });
+  if(created.length===1) toast("Lançamento recorrente do mês criado: "+created[0].desc+".");
+  else if(created.length>1) toast(created.length+" lançamentos recorrentes do mês criados.");
+  return created.length;
+}
+function renderRecurring(){
+  var list=$("recurringList");
+  if(!list) return;
+  if(!state.recurring.length){
+    list.innerHTML='<div class="empty">Nenhum lançamento recorrente ainda.<br>Marque “Repetir todo mês” ao lançar o aluguel, uma assinatura ou o salário — depois ele entra sozinho.</div>';
+    return;
+  }
+  list.innerHTML=state.recurring.map(function(rec){
+    var paused=rec.active===false;
+    return '<div class="item"><div class="item-main"><div class="item-title">'+esc(rec.desc)+'</div>'+
+      '<div class="item-meta"><span class="chip recurring">recorrente</span>'+
+      '<span class="chip">'+(rec.type==="receita"?"Receita extra":esc(rec.category))+'</span>'+
+      (paused?'<span class="chip overdue">pausado</span>':'')+
+      'todo dia '+rec.day+(rec.who&&rec.who!=="Eu"?' · lançado por '+esc(rec.who):'')+'</div></div>'+
+      '<div class="item-right"><div class="item-amount" style="color:'+(rec.type==="receita"?"var(--green)":"var(--red)")+'">'+
+      (rec.type==="receita"?"+":"−")+" "+money(rec.value)+'</div>'+
+      '<div class="actions"><button class="btn secondary small" data-rec-toggle="'+rec.id+'">'+(paused?"Retomar":"Pausar")+'</button>'+
+      '<button class="btn danger small" data-rec-del="'+rec.id+'">Apagar</button></div></div></div>';
+  }).join("");
+}
+document.addEventListener("click",function(e){
+  var el=e.target.closest("[data-rec-toggle],[data-rec-del]");
+  if(!el) return;
+  var id=el.getAttribute("data-rec-toggle")||el.getAttribute("data-rec-del");
+  var rec=state.recurring.find(function(r){return r.id===id;});
+  if(!rec) return;
+  if(el.hasAttribute("data-rec-toggle")){
+    rec.active=rec.active===false?true:false;
+    render();
+    toast(rec.active?"Recorrente retomado: "+rec.desc+".":"Recorrente pausado: "+rec.desc+".");
+  } else {
+    if(!window.confirm("Apagar o recorrente “"+rec.desc+"”? Os lançamentos já criados continuam.")) return;
+    state.recurring=state.recurring.filter(function(r){return r.id!==id;});
+    render();
+    toast("Recorrente apagado.");
+  }
+});
+/* resumo do dia */
+function renderDaySummary(c){
+  var spend=$("daySpendValue"), billEl=$("dayNextBill"), billSub=$("dayNextBillSub");
+  var streakEl=$("dayStreakValue"), streakSub=$("dayStreakSub"), flame=$("dayFlame");
+  if(spend) spend.textContent=money(c.perDay);
+  if(billEl){
+    var pending=state.bills.filter(function(b){return b.status==="pendente";})
+      .sort(function(a,b){return (a.due||"").localeCompare(b.due||"");});
+    if(!pending.length){
+      billEl.textContent="Nenhuma conta pendente";
+      if(billSub) billSub.textContent="tudo em dia";
+    } else {
+      var b=pending[0], today=new Date(); today.setHours(0,0,0,0);
+      var diff=Math.round((parseDate(b.due)-today)/86400000);
+      billEl.innerHTML=esc(b.name)+' · <span class="money">'+money(b.value)+'</span>';
+      if(billSub) billSub.textContent=(diff<0?"vencida há "+(-diff)+(-diff===1?" dia":" dias")
+        :diff===0?"vence hoje":diff===1?"vence amanhã":"vence em "+diff+" dias")+" ("+fmtDate(b.due)+")";
+    }
+  }
+  var eff=effectiveStreak();
+  if(streakEl) streakEl.textContent=eff+(eff===1?" dia":" dias");
+  if(streakSub) streakSub.textContent=eff===0?"lance algo hoje e comece a sequência"
+    :eff===1?"primeiro dia — continue amanhã":"seguidos lançando. Não quebra!";
+  if(flame) flame.classList.toggle("off",eff===0);
+}
+/* gráficos leves em SVG */
+function renderDonut(){
+  var box=$("catDonut");
+  if(!box) return;
+  var totals={};
+  CATEGORIES.forEach(function(cat){totals[cat]=0;});
+  state.txs.forEach(function(t){
+    if(t.type==="gasto"&&inMonth(t.date)) totals[t.category]=(totals[t.category]||0)+t.value;
+  });
+  var rows=CATEGORIES.map(function(cat,i){return {cat:cat,total:totals[cat]||0,color:CAT_COLORS[i%CAT_COLORS.length]};})
+    .filter(function(r){return r.total>0;})
+    .sort(function(a,b){return b.total-a.total;});
+  var total=rows.reduce(function(sum,r){return sum+r.total;},0);
+  if(!total){
+    box.innerHTML='<div class="empty">Sem gastos neste mês ainda.<br>Lance o primeiro gasto e veja para onde o dinheiro vai.</div>';
+    return;
+  }
+  var C=2*Math.PI*80, offset=0;
+  var segs=rows.map(function(r){
+    var len=(r.total/total)*C;
+    var seg='<circle class="donut-seg" cx="100" cy="100" r="80" stroke="'+r.color+'" '+
+      'stroke-dasharray="'+Math.max(0,len-(rows.length>1?2:0)).toFixed(1)+' '+(C-len).toFixed(1)+'" '+
+      'stroke-dashoffset="'+(-offset).toFixed(1)+'"><title>'+esc(r.cat)+': '+money(r.total)+'</title></circle>';
+    offset+=len;
+    return seg;
+  }).join("");
+  box.innerHTML='<div class="chart-wrap"><div class="donut-box">'+
+    '<svg viewBox="0 0 200 200" role="img" aria-label="Gráfico de gastos por categoria">'+
+    '<circle class="donut-seg" cx="100" cy="100" r="80" stroke="var(--surface2)"/>'+segs+'</svg>'+
+    '<div class="donut-center"><span class="k">Gastos do mês</span><span class="v">'+money(total)+'</span></div></div>'+
+    '<div class="chart-legend">'+rows.map(function(r){
+      return '<div class="row"><span class="dot" style="background:'+r.color+'"></span>'+
+        '<span class="name">'+esc(r.cat)+'</span><span class="val">'+money(r.total)+'</span>'+
+        '<span class="pct">'+((r.total/total)*100).toFixed(0)+'%</span></div>';
+    }).join("")+'</div></div>';
+}
+function renderMonthChart(c){
+  var box=$("monthChart");
+  if(!box) return;
+  var range=c.range, days=range.days;
+  var today=new Date(); today.setHours(0,0,0,0);
+  var isCurrent=monthKey(today)===state.month;
+  var lastDay=isCurrent?today.getDate():days;
+  var byDay=[];
+  for(var d=0;d<=days;d++) byDay[d]=0;
+  var any=false;
+  state.txs.forEach(function(t){
+    if(t.type!=="gasto"||!inMonth(t.date)) return;
+    var day=parseDate(t.date).getDate();
+    byDay[day]+=t.value; any=true;
+  });
+  if(!any){
+    box.innerHTML='<div class="empty">Sem gastos neste mês ainda.<br>O gráfico mostra seu gasto acumulado dia a dia contra o ritmo ideal.</div>';
+    return;
+  }
+  var cumulative=[],run=0;
+  for(var i=1;i<=lastDay;i++){ run+=byDay[i]; cumulative.push({day:i,value:run}); }
+  var spendable=Math.max(0,c.spendable);
+  var yMax=Math.max(run,spendable,1)*1.12;
+  var W=640,H=220,padL=10,padR=10,padT=16,padB=28;
+  function x(day){ return padL+(day-1)/Math.max(1,days-1)*(W-padL-padR); }
+  function y(v){ return padT+(1-v/yMax)*(H-padT-padB); }
+  var points=cumulative.map(function(p){return x(p.day).toFixed(1)+","+y(p.value).toFixed(1);}).join(" ");
+  var area=padL+","+(H-padB)+" "+points+" "+x(lastDay).toFixed(1)+","+(H-padB);
+  var pace=spendable>0
+    ? '<polyline class="pace" points="'+x(1).toFixed(1)+","+y(spendable/days).toFixed(1)+" "+x(days).toFixed(1)+","+y(spendable).toFixed(1)+'"/>'
+    : "";
+  var last=cumulative[cumulative.length-1];
+  box.innerHTML='<svg class="month-chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Gasto acumulado no mês">'+
+    '<line class="axis" x1="'+padL+'" y1="'+(H-padB)+'" x2="'+(W-padR)+'" y2="'+(H-padB)+'"/>'+
+    '<polygon class="spent-area" points="'+area+'"/>'+pace+
+    '<polyline class="spent-line" points="'+points+'"/>'+
+    '<circle class="today-dot" cx="'+x(last.day).toFixed(1)+'" cy="'+y(last.value).toFixed(1)+'" r="5"/>'+
+    '<text x="'+padL+'" y="'+(H-8)+'">dia 1</text>'+
+    '<text x="'+Math.min(W-70,x(last.day)-14).toFixed(1)+'" y="'+(H-8)+'">'+(isCurrent?"hoje (dia "+last.day+")":"dia "+last.day)+'</text>'+
+    '<text x="'+(W-padR-38)+'" y="'+(H-8)+'">dia '+days+'</text>'+
+    '<text x="'+padL+'" y="12">acumulado: '+money(last.value)+'</text></svg>'+
+    '<p class="chart-note">Linha verde: seu gasto acumulado dia a dia.'+
+    (spendable>0?" Linha tracejada: o ritmo ideal para fechar o mês dentro dos "+money(spendable)+" disponíveis para gastar.":" Informe sua renda em “Meu mês” para ver o ritmo ideal.")+'</p>';
+}
+/* busca/filtro + quem lançou (filtro e folha rápida) */
+function syncWhoOptions(){
+  var partner=state.partnerName;
+  var filter=$("txFilterWho");
+  if(filter){
+    var cur=filter.value||"";
+    var opts='<option value="">Todas as pessoas</option><option value="Eu">Eu</option>';
+    if(partner) opts+='<option value="'+esc(partner)+'">'+esc(partner)+'</option>';
+    if(filter.innerHTML!==opts) filter.innerHTML=opts;
+    filter.value=(cur===""||cur==="Eu"||cur===partner)?cur:"";
+    state.txFilterWho=filter.value;
+  }
+  var fabWho=$("fabWho"), fabWrap=$("fabWhoWrap");
+  if(fabWho){
+    var curFab=fabWho.value||"Eu";
+    var fabOpts='<option value="Eu">Eu</option>';
+    if(partner) fabOpts+='<option value="'+esc(partner)+'">'+esc(partner)+'</option>';
+    if(fabWho.innerHTML!==fabOpts) fabWho.innerHTML=fabOpts;
+    fabWho.value=(curFab==="Eu"||curFab===partner)?curFab:"Eu";
+  }
+  if(fabWrap) fabWrap.hidden=!partner;
+}
+if($("txSearch")) $("txSearch").addEventListener("input",function(){
+  state.txQuery=this.value; renderTxs();
+});
+if($("txFilterCat")) $("txFilterCat").addEventListener("change",function(){
+  state.txFilterCat=this.value; renderTxs();
+});
+if($("txFilterWho")) $("txFilterWho").addEventListener("change",function(){
+  state.txFilterWho=this.value; renderTxs();
+});
+if($("txFilterClear")) $("txFilterClear").addEventListener("click",function(){
+  state.txQuery=""; state.txFilterCat=""; state.txFilterWho="";
+  if($("txSearch")) $("txSearch").value="";
+  if($("txFilterCat")) $("txFilterCat").value="";
+  if($("txFilterWho")) $("txFilterWho").value="";
+  renderTxs();
+});
+/* folha de lançamento rápido (botão flutuante) */
+function setFabType(type){
+  state.fabType=type;
+  if($("fabTypeGasto")) $("fabTypeGasto").setAttribute("aria-pressed",type==="gasto"?"true":"false");
+  if($("fabTypeReceita")) $("fabTypeReceita").setAttribute("aria-pressed",type==="receita"?"true":"false");
+  if($("fabCatWrap")) $("fabCatWrap").style.display=type==="gasto"?"":"none";
+  if($("fabSubmit")) $("fabSubmit").textContent=type==="gasto"?"Adicionar gasto":"Adicionar receita";
+}
+function openSheet(){
+  var sheet=$("quickSheet");
+  if(!sheet) return;
+  sheet.hidden=false;
+  if($("fabDesc")) $("fabDesc").focus();
+}
+function closeSheet(){
+  var sheet=$("quickSheet");
+  if(sheet) sheet.hidden=true;
+}
+if($("fabLaunch")) $("fabLaunch").addEventListener("click",openSheet);
+if($("sheetClose")) $("sheetClose").addEventListener("click",closeSheet);
+if($("quickSheet")) $("quickSheet").addEventListener("click",function(e){ if(e.target===this) closeSheet(); });
+document.addEventListener("keydown",function(e){ if(e.key==="Escape") closeSheet(); });
+if($("fabTypeGasto")) $("fabTypeGasto").addEventListener("click",function(){setFabType("gasto");});
+if($("fabTypeReceita")) $("fabTypeReceita").addEventListener("click",function(){setFabType("receita");});
+if($("fabForm")) $("fabForm").addEventListener("submit",function(e){
+  e.preventDefault();
+  var desc=$("fabDesc").value.trim(), value=num($("fabValue"));
+  if(!desc||value<=0) return;
+  state.txs.push({id:uid(),type:state.fabType,desc:desc,value:value,date:dateKey(new Date()),
+    category:state.fabType==="gasto"?$("fabCat").value:"Outros",fromBill:null,
+    who:($("fabWho")&&$("fabWho").value)||"Eu"});
+  noteLaunch();
+  $("fabDesc").value=""; $("fabValue").value="";
+  closeSheet(); render();
+  toast(state.fabType==="gasto"?"Gasto adicionado.":"Receita adicionada.");
+});
+function renderV12(c){
+  checkAchievements();
+  renderDaySummary(c);
+  renderDonut();
+  renderMonthChart(c);
+  renderAchievements();
+  renderRecurring();
+  syncWhoOptions();
+}
+if($("fabCat")) fillCategories($("fabCat"));
+if($("txFilterCat")){
+  $("txFilterCat").innerHTML='<option value="">Todas as categorias</option>'+
+    '<option value="receita">Receitas extras</option>'+
+    CATEGORIES.map(function(cat){return '<option value="'+esc(cat)+'">'+esc(cat)+'</option>';}).join("");
+}
+seedAchievements();
+generateRecurring();
+
+/* A sincronização (lib/sync.ts) usa isto para aplicar o estado que veio
+   da nuvem: troca os dados, atualiza os campos e redesenha SEM carimbar
+   updatedAt nem subir de volta para a nuvem. */
+(window as any).__cfApplyCloudState=function(json){
+  try{
+    var d=JSON.parse(json);
+    if(!applyData(d)) return;
+    lastSerialized=serializeState();
+    try{ localStorage.setItem(STORAGE_KEY,lastSerialized); }catch(e){}
+    if($("monthInput")) $("monthInput").value=state.month;
+    if($("incomeInput")&&document.activeElement!==$("incomeInput")) $("incomeInput").value=state.income>0?state.income:"";
+    if($("saveInput")&&document.activeElement!==$("saveInput")) $("saveInput").value=state.save>0?state.save:"";
+    render();
+  }catch(e){}
+};
 
 render();
 }

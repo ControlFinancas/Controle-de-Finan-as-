@@ -5,7 +5,7 @@ export default function Simulador() {
       <div className="sec-head">
         <div>
           <h2>Simulador: guardar rende quanto?</h2>
-          <p>Compare aplicações de renda fixa com o valor que você guarda. As taxas são de referência e editáveis — confira as atuais no seu banco antes de investir. CDB e Tesouro têm imposto de renda sobre o rendimento; LCI/LCA são isentas para pessoa física.</p>
+          <p>Compare poupança, CDB, Tesouro e LCI/LCA. Taxas editáveis.</p>
         </div>
       </div>
       <div className="card">

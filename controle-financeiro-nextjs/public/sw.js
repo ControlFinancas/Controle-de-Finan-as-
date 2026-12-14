@@ -1,7 +1,7 @@
 // Service worker do Controle Financeiro (PWA).
 // Guarda os arquivos do app no celular para abrir rápido e offline;
 // sempre busca a versão nova na internet quando ela existe.
-const CACHE = 'controle-financeiro-v1';
+const CACHE = 'controle-financeiro-v14';
 const CORE = ['/', '/manifest.json', '/logo-moeda-ouro.png'];
 
 self.addEventListener('install', (event) => {

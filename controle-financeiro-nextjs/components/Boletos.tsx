@@ -5,7 +5,7 @@ export default function Boletos() {
       <div className="sec-head">
         <div>
           <h2>Boletos, contas e dívidas</h2>
-          <p>Cadastre o que você deve — boleto, conta da casa ou pessoa para quem está devendo. O valor a pagar já é descontado do “pode gastar hoje”. Quando pagar, confirme e ele vira gasto lançado, sem contar duas vezes.</p>
+          <p>O que você deve, com vencimento. Pagou? Confirme e vira gasto lançado.</p>
         </div>
       </div>
       <div className="stats three" id="billStats">

@@ -1,1 +1,53 @@
-{"background_color":"#0e5c40","description":"Controle seu mês sem complicação: renda, gastos, boletos, contas, dívidas, metas e simulador de investimentos.","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"/icon-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"/icon-512.png","type":"image/png"},{"purpose":"maskable","sizes":"512x512","src":"/icon-512.png","type":"image/png"}],"name":"Controle Financeiro","orientation":"portrait","scope":"/","short_name":"Controle Financeiro","start_url":"/","theme_color":"#0e5c40"}
+{
+    "background_color": "#0e5c40",
+    "categories": [
+        "finance",
+        "productivity"
+    ],
+    "description": "Controle financeiro gr\u00e1tis: organize o dinheiro do m\u00eas, controle gastos e boletos, saia das d\u00edvidas e veja quanto pode gastar hoje.",
+    "display": "standalone",
+    "icons": [
+        {
+            "purpose": "any",
+            "sizes": "192x192",
+            "src": "/icon-192.png",
+            "type": "image/png"
+        },
+        {
+            "purpose": "any",
+            "sizes": "512x512",
+            "src": "/icon-512.png",
+            "type": "image/png"
+        },
+        {
+            "purpose": "maskable",
+            "sizes": "512x512",
+            "src": "/icon-512.png",
+            "type": "image/png"
+        }
+    ],
+    "id": "/",
+    "lang": "pt-BR",
+    "name": "Controle Financeiro Premium",
+    "orientation": "portrait",
+    "scope": "/",
+    "screenshots": [
+        {
+            "form_factor": "wide",
+            "label": "Tela inicial do Controle Financeiro no computador",
+            "sizes": "1280x1001",
+            "src": "/screenshots/inicio-desktop.jpg",
+            "type": "image/jpeg"
+        },
+        {
+            "form_factor": "narrow",
+            "label": "Tela inicial do Controle Financeiro no celular",
+            "sizes": "390x1200",
+            "src": "/screenshots/inicio-mobile.jpg",
+            "type": "image/jpeg"
+        }
+    ],
+    "short_name": "Controle Financeiro",
+    "start_url": "/",
+    "theme_color": "#0e5c40"
+}

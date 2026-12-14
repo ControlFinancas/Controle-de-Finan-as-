@@ -5,7 +5,7 @@ export default function Metas() {
       <div className="sec-head">
         <div>
           <h2>Metas</h2>
-          <p>Um objetivo, um valor e um prazo. A página mostra quanto falta e quanto guardar por mês para chegar lá.</p>
+          <p>Um objetivo, um valor, um prazo — e quanto falta.</p>
         </div>
       </div>
       <div className="grid2">
